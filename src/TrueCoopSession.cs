@@ -1,0 +1,572 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using Rewired;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace DungreedTrueCoop
+{
+    internal static class TrueCoopSession
+    {
+        private static readonly List<RectState> cameraRectStates = new();
+        private static readonly MethodInfo entranceCoroutineMethod =
+            AccessTools.Method(typeof(DungeonEntrance), "EatCoroutine");
+        private static GameObject rightCameraObject;
+        private static DungeonEntrance activeEntrance;
+        private static bool mainInsideEntrance;
+        private static bool secondInsideEntrance;
+        private static bool entranceStarted;
+        private static Door pendingDoor;
+        private static bool mainDoorPressed;
+        private static bool secondDoorPressed;
+        private static float mainDoorPressTime;
+        private static float secondDoorPressTime;
+        private static bool mainDowned;
+        private static bool secondDowned;
+        private static bool failureTriggered;
+        private static float reviveProgress;
+        private static float statusExpireTime;
+        private static string statusText = string.Empty;
+
+        internal static Player SecondaryPlayer { get; private set; }
+        internal static bool IsActive => SecondaryPlayer != null;
+        internal static bool IsDoorBypassActive { get; private set; }
+        internal static string StatusText => Time.unscaledTime <= statusExpireTime
+            ? statusText
+            : string.Empty;
+
+        private const float DoorProximity = 3.2f;
+        private const float ReviveProximity = 2.2f;
+        private const float ReviveDuration = 5f;
+        private const int GamepadDoorButton = 6;
+        private const int GamepadReviveButton = 7;
+
+        internal static void Create(GameManager manager)
+        {
+            if (SecondaryPlayer != null || manager == null || manager.currentPlayer == null)
+            {
+                return;
+            }
+
+            Vector3 spawnPosition =
+                manager.currentPlayer.transform.position + new Vector3(1.5f, 0f, 0f);
+            Player second = Object.Instantiate(
+                manager.playerPrefab,
+                spawnPosition,
+                Quaternion.identity);
+            second.name = "[TrueCo-op] Player 2";
+            second.rewiredPlayerID = 1;
+            second.player2P = null;
+
+            BootstrapIndependentPlayer(second);
+            SecondaryPlayer = second;
+            ConfigureSplitScreen();
+            CoopPlugin.Instance.LogInfo(
+                "Created the second full Player on Rewired player 1.");
+        }
+
+        internal static void Destroy()
+        {
+            RestoreCameras();
+            if (SecondaryPlayer != null)
+            {
+                if (mainDowned && GameManager.Instance?.currentPlayer != null)
+                {
+                    GameManager.Instance.currentPlayer._creature?.MakeInvincible(false);
+                }
+
+                if (secondDowned && SecondaryPlayer._creature != null)
+                {
+                    SecondaryPlayer._creature.MakeInvincible(false);
+                }
+
+                Object.Destroy(SecondaryPlayer.gameObject);
+                SecondaryPlayer = null;
+            }
+
+            ResetTransientState();
+        }
+
+        internal static void HandleSceneLoaded(Scene scene)
+        {
+            if (!IsActive || !scene.name.StartsWith("[World]"))
+            {
+                return;
+            }
+
+            Player main = GameManager.Instance != null
+                ? GameManager.Instance.currentPlayer
+                : null;
+            if (main == null)
+            {
+                return;
+            }
+
+            SecondaryPlayer.transform.position =
+                main.transform.position + new Vector3(1.5f, 0f, 0f);
+            SecondaryPlayer._characterController2D.velocity = Vector2.zero;
+            SecondaryPlayer.Activate(follow2P: false);
+            SecondaryPlayer.canControl = true;
+            ResetTransientState();
+        }
+
+        internal static void Update()
+        {
+            if (!IsActive || GameManager.Instance == null)
+            {
+                return;
+            }
+
+            Player main = GameManager.Instance.currentPlayer;
+            if (main == null)
+            {
+                return;
+            }
+
+            HandleDoorPresses(main);
+            HandleReviveTimers(main);
+        }
+
+        internal static bool IsCoopPlayer(GameObject actor)
+        {
+            if (!IsActive || actor == null || GameManager.Instance?.currentPlayer == null)
+            {
+                return false;
+            }
+
+            return actor == GameManager.Instance.currentPlayer.gameObject
+                || actor == SecondaryPlayer.gameObject;
+        }
+
+        internal static bool HandleEntranceTrigger(DungeonEntrance entrance, Collider2D collider)
+        {
+            Player main = GameManager.Instance?.currentPlayer;
+            if (main == null || collider == null)
+            {
+                return false;
+            }
+
+            bool isMain = collider.gameObject == main.gameObject;
+            bool isSecond = collider.gameObject == SecondaryPlayer.gameObject;
+            if (!isMain && !isSecond)
+            {
+                return false;
+            }
+
+            if (activeEntrance != entrance)
+            {
+                activeEntrance = entrance;
+                mainInsideEntrance = false;
+                secondInsideEntrance = false;
+                entranceStarted = false;
+            }
+
+            if (isMain)
+            {
+                mainInsideEntrance = true;
+            }
+            else
+            {
+                secondInsideEntrance = true;
+            }
+
+            if (!entranceStarted
+                && mainInsideEntrance
+                && secondInsideEntrance
+                && BothNear(entrance.transform.position, DoorProximity))
+            {
+                entranceStarted = true;
+                Traverse.Create(entrance).Field("triggered").SetValue(true);
+                SecondaryPlayer.canControl = false;
+                SecondaryPlayer.Pause();
+                if (entranceCoroutineMethod != null)
+                {
+                    entrance.StartCoroutine(
+                        (IEnumerator)entranceCoroutineMethod.Invoke(entrance, null));
+                    SetStatus("两名玩家已同时进入，正在进入地牢。", 2.5f);
+                }
+            }
+            else if (!entranceStarted)
+            {
+                SetStatus("等待两位玩家同时站到地牢入口区域。", 1.2f);
+            }
+
+            return true;
+        }
+
+        internal static bool TryEnterDownedState(Creature creature)
+        {
+            Player main = GameManager.Instance?.currentPlayer;
+            if (main == null || !IsActive)
+            {
+                return false;
+            }
+
+            if (creature == main._creature)
+            {
+                if (mainDowned)
+                {
+                    return true;
+                }
+
+                mainDowned = true;
+                EnterDownedVisualState(main);
+            }
+            else if (creature == SecondaryPlayer._creature)
+            {
+                if (secondDowned)
+                {
+                    return true;
+                }
+
+                secondDowned = true;
+                EnterDownedVisualState(SecondaryPlayer);
+            }
+            else
+            {
+                return false;
+            }
+
+            reviveProgress = 0f;
+            if (mainDowned && secondDowned)
+            {
+                TriggerPartyFailure();
+            }
+            else
+            {
+                SetStatus("一名玩家已倒地，请队友靠近并持续救援 5 秒。", 2.5f);
+            }
+
+            return true;
+        }
+
+        private static void EnterDownedVisualState(Player player)
+        {
+            player.canControl = false;
+            player.Pause();
+            player._creature.status.hp = 1f;
+            player._creature.MakeInvincible(true);
+            if (player._characterController2D != null)
+            {
+                player._characterController2D.inputVelocity = Vector2.zero;
+            }
+        }
+
+        private static void HandleDoorPresses(Player main)
+        {
+            bool mainPressed = Input.GetKeyDown(KeyCode.F);
+            bool secondPressed = GetGamepadButtonDown(GamepadDoorButton);
+
+            if (mainPressed)
+            {
+                TryQueueDoor(main, true);
+            }
+
+            if (secondPressed)
+            {
+                TryQueueDoor(SecondaryPlayer, false);
+            }
+
+            if (mainDoorPressed && Time.unscaledTime - mainDoorPressTime > 1.5f)
+            {
+                mainDoorPressed = false;
+            }
+
+            if (secondDoorPressed && Time.unscaledTime - secondDoorPressTime > 1.5f)
+            {
+                secondDoorPressed = false;
+            }
+        }
+
+        private static void TryQueueDoor(Player player, bool isMain)
+        {
+            InteractiveObject current = player?._interactiveObjectChecker?.Current;
+            if (current is not Door door || mainDowned || secondDowned)
+            {
+                return;
+            }
+
+            if (!BothNear(door.transform.position, DoorProximity))
+            {
+                SetStatus("下一层大门需要两位玩家都站在门前。", 1.8f);
+                return;
+            }
+
+            if (pendingDoor != door)
+            {
+                pendingDoor = door;
+                mainDoorPressed = false;
+                secondDoorPressed = false;
+            }
+
+            if (isMain)
+            {
+                mainDoorPressed = true;
+                mainDoorPressTime = Time.unscaledTime;
+            }
+            else
+            {
+                secondDoorPressed = true;
+                secondDoorPressTime = Time.unscaledTime;
+            }
+
+            if (!mainDoorPressed || !secondDoorPressed)
+            {
+                SetStatus(isMain
+                    ? "玩家 2 也需要在门前按手柄交互键（选择/返回键）。"
+                    : "主玩家也需要在门前按 F。", 1.8f);
+                return;
+            }
+
+            pendingDoor = null;
+            mainDoorPressed = false;
+            secondDoorPressed = false;
+            IsDoorBypassActive = true;
+            try
+            {
+                door.Interactive(GameManager.Instance.currentPlayer.gameObject);
+            }
+            finally
+            {
+                IsDoorBypassActive = false;
+            }
+        }
+
+        private static void HandleReviveTimers(Player main)
+        {
+            if (failureTriggered || (!mainDowned && !secondDowned))
+            {
+                reviveProgress = 0f;
+                return;
+            }
+
+            if (mainDowned && secondDowned)
+            {
+                return;
+            }
+
+            Player target = mainDowned ? main : SecondaryPlayer;
+            Player rescuer = mainDowned ? SecondaryPlayer : main;
+            bool holdingRevive = mainDowned
+                ? GetGamepadButton(GamepadReviveButton)
+                : Input.GetKey(KeyCode.E);
+            bool inRange = Vector2.Distance(
+                target.transform.position,
+                rescuer.transform.position) <= ReviveProximity;
+
+            if (!holdingRevive || !inRange)
+            {
+                reviveProgress = 0f;
+                if (inRange)
+                {
+                    SetStatus(mainDowned
+                        ? "玩家 2 持续按住手柄菜单键救援。"
+                        : "主玩家持续按住 E 救援。", 0.8f);
+                }
+
+                return;
+            }
+
+            reviveProgress += Time.deltaTime;
+            SetStatus($"救援中 {reviveProgress:0.0} / {ReviveDuration:0.0} 秒", 0.5f);
+            if (reviveProgress >= ReviveDuration)
+            {
+                RevivePlayer(target, mainDowned);
+                reviveProgress = 0f;
+            }
+        }
+
+        private static void RevivePlayer(Player player, bool isMain)
+        {
+            player._creature.MakeInvincible(false);
+            player._creature.status.hp =
+                Mathf.Max(1f, player._creature.status.GetMAXHP() * 0.5f);
+            player.canControl = true;
+            if (isMain)
+            {
+                mainDowned = false;
+            }
+            else
+            {
+                secondDowned = false;
+            }
+
+            SetStatus(isMain ? "主玩家已重新起身。" : "玩家 2 已重新起身。", 2f);
+        }
+
+        private static void TriggerPartyFailure()
+        {
+            if (failureTriggered)
+            {
+                return;
+            }
+
+            failureTriggered = true;
+            SetStatus("两位玩家都已倒地，本次探索失败。", 4f);
+            GameManager.Instance?.Run("Co-op party defeated");
+        }
+
+        private static bool BothNear(Vector3 position, float distance)
+        {
+            Player main = GameManager.Instance?.currentPlayer;
+            if (main == null || SecondaryPlayer == null)
+            {
+                return false;
+            }
+
+            return Vector2.Distance(main.transform.position, position) <= distance
+                && Vector2.Distance(SecondaryPlayer.transform.position, position) <= distance;
+        }
+
+        private static Joystick GetGamepad()
+        {
+            Controller[] controllers = ReInput.controllers.GetControllers(ControllerType.Joystick);
+            if (controllers == null)
+            {
+                return null;
+            }
+
+            foreach (Controller controller in controllers)
+            {
+                if (controller is Joystick joystick && joystick.buttonCount > GamepadReviveButton)
+                {
+                    return joystick;
+                }
+            }
+
+            return null;
+        }
+
+        private static bool GetGamepadButton(int buttonIndex)
+        {
+            Joystick gamepad = GetGamepad();
+            return gamepad != null && gamepad.GetButton(buttonIndex);
+        }
+
+        private static bool GetGamepadButtonDown(int buttonIndex)
+        {
+            Joystick gamepad = GetGamepad();
+            return gamepad != null && gamepad.GetButtonDown(buttonIndex);
+        }
+
+        private static void SetStatus(string text, float seconds)
+        {
+            statusText = text;
+            statusExpireTime = Time.unscaledTime + seconds;
+        }
+
+        private static void BootstrapIndependentPlayer(Player second)
+        {
+            second.EquipBasicMainWeapon(0);
+            second.EquipBasicMainWeapon(1);
+            second.EquipBasicOffWeapon(0);
+            second.EquipBasicOffWeapon(1);
+
+            MyCostumeData costume = MyCostumesManager.Instance.GetCostume(0uL);
+            if (costume != null)
+            {
+                second.EquipCostume(costume);
+            }
+
+            second.money = 0;
+            second.lastMoney = 0;
+            second.satiety = 0;
+            second.canControl = true;
+            second.Activate(follow2P: false);
+        }
+
+        private static void ConfigureSplitScreen()
+        {
+            if (GameCamera.Instance == null || GameCamera.Instance._camera == null)
+            {
+                return;
+            }
+
+            RestoreCameras();
+            Camera source = GameCamera.Instance._camera;
+            SetCameraRect(source, new Rect(0f, 0f, 0.5f, 1f));
+            SetCameraRect(GameCamera.Instance.bgCamera, new Rect(0f, 0f, 0.5f, 1f));
+            SetCameraRect(GameCamera.Instance.lightCamera, new Rect(0f, 0f, 0.5f, 1f));
+
+            rightCameraObject = new GameObject("[True-co-op] Player 2 Camera");
+            Object.DontDestroyOnLoad(rightCameraObject);
+            Camera right = rightCameraObject.AddComponent<Camera>();
+            right.orthographic = source.orthographic;
+            right.orthographicSize = source.orthographicSize;
+            right.nearClipPlane = source.nearClipPlane;
+            right.farClipPlane = source.farClipPlane;
+            right.clearFlags = source.clearFlags;
+            right.backgroundColor = source.backgroundColor;
+            right.cullingMask = source.cullingMask & ~(1 << 5);
+            right.depth = source.depth + 1f;
+            right.allowHDR = source.allowHDR;
+            right.allowMSAA = source.allowMSAA;
+            right.rect = new Rect(0.5f, 0f, 0.5f, 1f);
+
+            CoopCameraFollower follower =
+                rightCameraObject.AddComponent<CoopCameraFollower>();
+            follower.target = SecondaryPlayer.transform;
+        }
+
+        private static void SetCameraRect(Camera camera, Rect rect)
+        {
+            if (camera == null)
+            {
+                return;
+            }
+
+            cameraRectStates.Add(new RectState(camera, camera.rect));
+            camera.rect = rect;
+        }
+
+        private static void RestoreCameras()
+        {
+            foreach (RectState state in cameraRectStates)
+            {
+                if (state.Camera != null)
+                {
+                    state.Camera.rect = state.Rect;
+                }
+            }
+
+            cameraRectStates.Clear();
+            if (rightCameraObject != null)
+            {
+                Object.Destroy(rightCameraObject);
+                rightCameraObject = null;
+            }
+        }
+
+        private static void ResetTransientState()
+        {
+            activeEntrance = null;
+            mainInsideEntrance = false;
+            secondInsideEntrance = false;
+            entranceStarted = false;
+            pendingDoor = null;
+            mainDoorPressed = false;
+            secondDoorPressed = false;
+            mainDowned = false;
+            secondDowned = false;
+            failureTriggered = false;
+            reviveProgress = 0f;
+            statusText = string.Empty;
+            statusExpireTime = 0f;
+        }
+
+        private readonly struct RectState
+        {
+            internal RectState(Camera camera, Rect rect)
+            {
+                Camera = camera;
+                Rect = rect;
+            }
+
+            internal Camera Camera { get; }
+            internal Rect Rect { get; }
+        }
+    }
+}
+
