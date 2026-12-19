@@ -14,6 +14,8 @@ namespace DungreedTrueCoop
         private static readonly MethodInfo entranceCoroutineMethod =
             AccessTools.Method(typeof(DungeonEntrance), "EatCoroutine");
         private static GameObject rightCameraObject;
+        private static Camera pixelOutputCamera;
+        private static bool pixelOutputWasEnabled;
         private static DungeonEntrance activeEntrance;
         private static bool mainInsideEntrance;
         private static bool secondInsideEntrance;
@@ -96,6 +98,7 @@ namespace DungreedTrueCoop
             CoopInteractionContext.ForceEnd();
             EndSecondInventoryContext();
             CoopTransferUi.Close();
+            CoopHudMirror.Teardown();
             RestoreCameras();
             if (SecondaryPlayer != null)
             {
@@ -165,6 +168,7 @@ namespace DungreedTrueCoop
             }
 
             HandleSecondInventoryContext(main);
+            CoopHudMirror.Update();
             HandleDoorPresses(main);
             HandleReviveTimers(main);
 
@@ -543,6 +547,7 @@ namespace DungreedTrueCoop
             second.canControl = true;
             second.Activate(follow2P: false);
             CoopPlayerPersistence.LoadIfAvailable(second);
+            CoopHudMirror.Setup(second);
         }
 
         private static void InitializeIndependentAbility(Player player)
@@ -586,14 +591,20 @@ namespace DungreedTrueCoop
             RestoreCameras();
             LogCameraHierarchy();
             Camera source = GameCamera.Instance._camera;
+            CoopPlugin.Instance?.LogInfo(
+                $"Camera aliases: bgIsMain={ReferenceEquals(GameCamera.Instance.bgCamera, source)}, "
+                + $"lightIsMain={ReferenceEquals(GameCamera.Instance.lightCamera, source)}, "
+                + $"bg={GameCamera.Instance.bgCamera?.name ?? "<null>"}, "
+                + $"light={GameCamera.Instance.lightCamera?.name ?? "<null>"}.");
             Transform pixelRendererTransform =
                 GameCamera.Instance.transform.Find("PixelCameraRenderer");
-            Camera pixelOutputCamera = pixelRendererTransform != null
+            pixelOutputCamera = pixelRendererTransform != null
                 ? pixelRendererTransform.GetComponent<Camera>()
                 : source;
-            SetCameraRect(pixelOutputCamera, new Rect(0f, 0f, 0.5f, 1f));
-            SetCameraRect(GameCamera.Instance.bgCamera, new Rect(0f, 0f, 0.5f, 1f));
-            SetCameraRect(GameCamera.Instance.lightCamera, new Rect(0f, 0f, 0.5f, 1f));
+            pixelOutputWasEnabled = pixelOutputCamera.enabled;
+            pixelOutputCamera.enabled = false;
+            source.targetTexture = null;
+            SetCameraRect(source, new Rect(0f, 0f, 0.5f, 1f));
 
             rightCameraObject = new GameObject("[True-co-op] Player 2 Camera");
             Object.DontDestroyOnLoad(rightCameraObject);
@@ -655,6 +666,11 @@ namespace DungreedTrueCoop
             {
                 Object.Destroy(rightCameraObject);
                 rightCameraObject = null;
+            }
+            if (pixelOutputCamera != null)
+            {
+                pixelOutputCamera.enabled = pixelOutputWasEnabled;
+                pixelOutputCamera = null;
             }
         }
 
@@ -721,6 +737,17 @@ namespace DungreedTrueCoop
             {
                 GameManager.Instance.currentPlayer = primaryPlayer;
             }
+        }
+
+        internal static void LockPrimaryCameraToCenter(PlayerTracker tracker)
+        {
+            if (!IsActive || tracker == null || primaryPlayer == null)
+            {
+                return;
+            }
+
+            tracker.transform.position = primaryPlayer.transform.position
+                + new Vector3(0f, 1.1f, -10f);
         }
 
         private static void ResetTransientState()

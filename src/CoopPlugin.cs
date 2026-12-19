@@ -12,7 +12,7 @@ namespace DungreedTrueCoop
     {
         public const string PluginGuid = "com.github.123412-nertz.dungreed.truecoop";
         public const string PluginName = "Dungreed True Co-op";
-        public const string PluginVersion = "0.5.0";
+        public const string PluginVersion = "0.6.0";
 
         internal static CoopPlugin Instance { get; private set; }
         internal static bool E2EDownMainRequested { get; private set; }
@@ -57,9 +57,10 @@ namespace DungreedTrueCoop
             harmony.PatchAll(typeof(CoopE2EAutoStartPatch));
             harmony.PatchAll(typeof(CoopTaskObjectResetPatch));
             harmony.PatchAll(typeof(CoopTaskMiniResetPatch));
+            harmony.PatchAll(typeof(CoopPrimaryCameraLockPatch));
             SceneManager.sceneLoaded += OnSceneLoaded;
             PatchNpcInteractionOverrides();
-            Logger.LogInfo("True Co-op foundation 0.5.0 loaded.");
+            Logger.LogInfo("True Co-op foundation 0.6.0 loaded.");
         }
 
         private void PatchNpcInteractionOverrides()
@@ -136,7 +137,6 @@ namespace DungreedTrueCoop
 
             if (TrueCoopSession.IsActive)
             {
-                DrawSecondPlayerHud();
                 DrawCoopStatus();
                 CoopTransferUi.Draw(GameManager.Instance != null
                     ? GameManager.Instance.currentPlayer
