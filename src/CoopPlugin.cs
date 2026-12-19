@@ -1,3 +1,4 @@
+using System;
 using BepInEx;
 using BepInEx.Configuration;
 using HarmonyLib;
@@ -11,9 +12,10 @@ namespace DungreedTrueCoop
     {
         public const string PluginGuid = "com.github.123412-nertz.dungreed.truecoop";
         public const string PluginName = "Dungreed True Co-op";
-        public const string PluginVersion = "0.3.0";
+        public const string PluginVersion = "0.4.0";
 
         internal static CoopPlugin Instance { get; private set; }
+        internal static bool E2EDownMainRequested { get; private set; }
 
         internal bool SplitScreenEnabled => splitScreenEnabled.Value;
         internal void LogInfo(string message) => Logger.LogInfo(message);
@@ -26,6 +28,9 @@ namespace DungreedTrueCoop
         private void Awake()
         {
             Instance = this;
+            E2EDownMainRequested = Array.IndexOf(
+                Environment.GetCommandLineArgs(),
+                "--coop-e2e-down-main") >= 0;
             splitScreenEnabled = Config.Bind(
                 "Co-op",
                 "SplitScreenEnabled",
@@ -40,8 +45,61 @@ namespace DungreedTrueCoop
             harmony.PatchAll(typeof(CoopCreatureDiePatch));
             harmony.PatchAll(typeof(CoopDoorInteractivePatch));
             harmony.PatchAll(typeof(CoopDungeonEntrancePatch));
+            harmony.PatchAll(typeof(CoopFoodGeneratePatch));
+            harmony.PatchAll(typeof(CoopE2EAutoStartPatch));
             SceneManager.sceneLoaded += OnSceneLoaded;
-            Logger.LogInfo("True Co-op foundation 0.3.0 loaded.");
+            PatchNpcInteractionOverrides();
+            Logger.LogInfo("True Co-op foundation 0.4.0 loaded.");
+        }
+
+        private void PatchNpcInteractionOverrides()
+        {
+            int patched = 0;
+            foreach (System.Type type in typeof(InteractiveObject).Assembly.GetTypes())
+            {
+                if (!typeof(InteractiveObject).IsAssignableFrom(type)
+                    || type == typeof(Door)
+                    || !(type.Name.StartsWith("NPC_")
+                        || type.Name.StartsWith("DungeonNPC_")
+                        || type.Name.StartsWith("TownNPC_")))
+                {
+                    continue;
+                }
+
+                System.Reflection.MethodInfo method = type.GetMethod(
+                    "Interactive",
+                    System.Reflection.BindingFlags.Instance
+                        | System.Reflection.BindingFlags.Public
+                        | System.Reflection.BindingFlags.NonPublic
+                        | System.Reflection.BindingFlags.DeclaredOnly,
+                    null,
+                    new[] { typeof(GameObject) },
+                    null);
+                if (method == null || method.IsAbstract)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    harmony.Patch(
+                        method,
+                        prefix: new HarmonyMethod(
+                            typeof(CoopInteractiveRouterPatch),
+                            nameof(CoopInteractiveRouterPatch.Prefix)),
+                        postfix: new HarmonyMethod(
+                            typeof(CoopInteractiveRouterPatch),
+                            nameof(CoopInteractiveRouterPatch.Postfix)));
+                    patched++;
+                }
+                catch (System.Exception exception)
+                {
+                    Logger.LogWarning(
+                        $"Could not patch {type.Name}.Interactive: {exception.Message}");
+                }
+            }
+
+            Logger.LogInfo($"Patched {patched} NPC interaction overrides for Player 2.");
         }
 
         private void Update()

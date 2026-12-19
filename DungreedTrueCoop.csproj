@@ -5,9 +5,9 @@
     <Nullable>disable</Nullable>
     <AssemblyName>DungreedTrueCoop</AssemblyName>
     <RootNamespace>DungreedTrueCoop</RootNamespace>
-    <Version>0.3.0</Version>
-    <AssemblyVersion>0.3.0.0</AssemblyVersion>
-    <FileVersion>0.3.0.0</FileVersion>
+    <Version>0.4.0</Version>
+    <AssemblyVersion>0.4.0.0</AssemblyVersion>
+    <FileVersion>0.4.0.0</FileVersion>
     <Deterministic>true</Deterministic>
     <DebugType>embedded</DebugType>
     <DungreedDir Condition="'$(DungreedDir)' == ''">D:\steam\steamapps\common\Dungreed</DungreedDir>
@@ -37,6 +37,10 @@
     </Reference>
     <Reference Include="UnityEngine.IMGUIModule">
       <HintPath>$(DungreedDir)\Dungreed_Data\Managed\UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.JSONSerializeModule">
+      <HintPath>$(DungreedDir)\Dungreed_Data\Managed\UnityEngine.JSONSerializeModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.Physics2DModule">

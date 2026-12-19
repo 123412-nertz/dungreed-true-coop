@@ -53,6 +53,9 @@ namespace DungreedTrueCoop
             }
 
             SaveManager.Save();
+            CoopPlugin.Instance?.LogInfo(
+                $"Saved Player 2 state: money={second.money}, "
+                + $"inventory={CountItems(second.inventory)}.");
         }
 
         internal static void LoadIfAvailable(Player second)
@@ -134,6 +137,10 @@ namespace DungreedTrueCoop
             second._creature.status.hp =
                 Mathf.Max(1f, second._creature.status.GetMAXHP() * hpRatio);
             second.UpdateActivatedWeapon();
+            CoopPlugin.Instance?.LogInfo(
+                $"Restored Player 2 state: money={second.money}, "
+                + $"inventory={CountItems(second.inventory)}, "
+                + $"abilityPoints={second._ability?.abilityPoint ?? 0}.");
         }
 
         private static void LoadEquipment(Player player, string key, EquipmentSlot slot)
@@ -172,6 +179,25 @@ namespace DungreedTrueCoop
         private static ItemOwnInfo Get(ItemOwnInfo[] items, int index)
         {
             return items != null && index < items.Length ? items[index] : null;
+        }
+
+        private static int CountItems(System.Collections.Generic.List<ItemOwnInfo> items)
+        {
+            int count = 0;
+            if (items == null)
+            {
+                return count;
+            }
+
+            foreach (ItemOwnInfo item in items)
+            {
+                if (item != null && item.itemCode > 0)
+                {
+                    count++;
+                }
+            }
+
+            return count;
         }
 
         private static void WriteItem(SaveData save, string prefix, ItemOwnInfo item)

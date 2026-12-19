@@ -31,6 +31,7 @@ namespace DungreedTrueCoop
         private static string statusText = string.Empty;
         private static bool secondInventoryContext;
         private static Player primaryPlayer;
+        private static bool e2eDownInjected;
 
         internal static Player SecondaryPlayer { get; private set; }
         internal static bool IsActive => SecondaryPlayer != null;
@@ -38,6 +39,18 @@ namespace DungreedTrueCoop
         internal static string StatusText => Time.unscaledTime <= statusExpireTime
             ? statusText
             : string.Empty;
+
+        internal static Player GetOtherPlayer(Player source)
+        {
+            if (source == null)
+            {
+                return null;
+            }
+
+            return ReferenceEquals(source, primaryPlayer)
+                ? SecondaryPlayer
+                : primaryPlayer;
+        }
 
         private const float DoorProximity = 3.2f;
         private const float ReviveProximity = 2.2f;
@@ -77,6 +90,7 @@ namespace DungreedTrueCoop
                 CoopPlayerPersistence.CaptureAndSave(SecondaryPlayer);
             }
 
+            CoopInteractionContext.ForceEnd();
             EndSecondInventoryContext();
             CoopTransferUi.Close();
             RestoreCameras();
@@ -107,6 +121,10 @@ namespace DungreedTrueCoop
                 return;
             }
 
+            CoopInteractionContext.ForceEnd();
+            EndSecondInventoryContext();
+            CoopUiInputRouter.ReleaseToSecondPlayer();
+            CoopNpcState.ResetScene();
             Player main = GameManager.Instance != null
                 ? GameManager.Instance.currentPlayer
                 : null;
@@ -121,11 +139,18 @@ namespace DungreedTrueCoop
             SecondaryPlayer.Activate(follow2P: false);
             SecondaryPlayer.canControl = true;
             ResetTransientState();
+            CoopPlayerPersistence.CaptureAndSave(SecondaryPlayer);
         }
 
         internal static void Update()
         {
             if (!IsActive || GameManager.Instance == null)
+            {
+                return;
+            }
+
+            CoopInteractionContext.Update();
+            if (CoopInteractionContext.IsActive)
             {
                 return;
             }
@@ -139,16 +164,26 @@ namespace DungreedTrueCoop
             HandleSecondInventoryContext(main);
             HandleDoorPresses(main);
             HandleReviveTimers(main);
+
+            if (CoopPlugin.E2EDownMainRequested
+                && !e2eDownInjected
+                && !mainDowned)
+            {
+                e2eDownInjected = true;
+                TryEnterDownedState(main._creature);
+                CoopPlugin.Instance?.LogInfo(
+                    "E2E injected single-player downed state for the main player.");
+            }
         }
 
         internal static bool IsCoopPlayer(GameObject actor)
         {
-            if (!IsActive || actor == null || GameManager.Instance?.currentPlayer == null)
+            if (!IsActive || actor == null || primaryPlayer == null)
             {
                 return false;
             }
 
-            return actor == GameManager.Instance.currentPlayer.gameObject
+            return actor == primaryPlayer.gameObject
                 || actor == SecondaryPlayer.gameObject;
         }
 
@@ -406,6 +441,10 @@ namespace DungreedTrueCoop
             }
 
             SetStatus(isMain ? "主玩家已重新起身。" : "玩家 2 已重新起身。", 2f);
+            CoopPlugin.Instance?.LogInfo(
+                isMain
+                    ? "E2E/revive: main player revived after 5 seconds."
+                    : "Player 2 revived after 5 seconds.");
         }
 
         private static void TriggerPartyFailure()
@@ -422,7 +461,7 @@ namespace DungreedTrueCoop
 
         private static bool BothNear(Vector3 position, float distance)
         {
-            Player main = GameManager.Instance?.currentPlayer;
+            Player main = primaryPlayer;
             if (main == null || SecondaryPlayer == null)
             {
                 return false;
@@ -612,6 +651,7 @@ namespace DungreedTrueCoop
             if (wantsInventory)
             {
                 GameManager.Instance.currentPlayer = SecondaryPlayer;
+                CoopUiInputRouter.AcquireForNativeUi();
                 ui.inventoryPanel.OpenPanel();
                 secondInventoryContext = true;
                 CoopPlugin.Instance?.LogInfo(
@@ -636,6 +676,12 @@ namespace DungreedTrueCoop
                 ui.inventoryPanel.ClosePanel();
             }
 
+            CoopUiInputRouter.ReleaseToSecondPlayer();
+            RestorePrimaryPlayerContext();
+        }
+
+        internal static void RestorePrimaryPlayerContext()
+        {
             if (GameManager.Instance != null && primaryPlayer != null)
             {
                 GameManager.Instance.currentPlayer = primaryPlayer;
@@ -658,6 +704,7 @@ namespace DungreedTrueCoop
             statusText = string.Empty;
             statusExpireTime = 0f;
             secondInventoryContext = false;
+            e2eDownInjected = false;
         }
 
         private readonly struct RectState

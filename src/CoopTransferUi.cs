@@ -52,11 +52,7 @@ namespace DungreedTrueCoop
                 return;
             }
 
-            Player destination = ReferenceEquals(
-                source,
-                GameManager.Instance.currentPlayer)
-                ? TrueCoopSession.SecondaryPlayer
-                : GameManager.Instance.currentPlayer;
+            Player destination = TrueCoopSession.GetOtherPlayer(source);
             if (destination == null)
             {
                 return;
@@ -224,6 +220,9 @@ namespace DungreedTrueCoop
             source.InitializeSetEffect();
             source.ApplyAllEquipEffect();
             UIManager.Instance.inventoryPanel.UpdatePanel();
+            CoopPlugin.Instance?.LogInfo(
+                $"Transferred {GetName(item)} ({item.itemCode}) "
+                + $"from {source.name} to {destination.name}.");
             SetMessage($"“{GetName(item)}”已交给另一位玩家。");
         }
 

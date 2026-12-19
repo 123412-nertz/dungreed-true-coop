@@ -33,7 +33,8 @@ namespace DungreedTrueCoop
         [HarmonyPostfix]
         private static void Postfix()
         {
-            if (!TrueCoopSession.IsActive)
+            if (!TrueCoopSession.IsActive
+                || CoopUiInputRouter.GamepadRoutedToPrimary)
             {
                 return;
             }
