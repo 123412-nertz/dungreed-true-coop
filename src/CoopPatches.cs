@@ -52,5 +52,21 @@ namespace DungreedTrueCoop
             }
         }
     }
+
+    [HarmonyPatch(typeof(Player), nameof(Player.SavePlayerInfo))]
+    internal static class CoopPlayerSavePatch
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance)
+        {
+            if (TrueCoopSession.IsActive
+                && GameManager.Instance != null
+                && __instance == GameManager.Instance.currentPlayer)
+            {
+                CoopPlayerPersistence.CaptureAndSave(
+                    TrueCoopSession.SecondaryPlayer);
+            }
+        }
+    }
 }
 

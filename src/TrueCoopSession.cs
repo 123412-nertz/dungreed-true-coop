@@ -29,6 +29,8 @@ namespace DungreedTrueCoop
         private static float reviveProgress;
         private static float statusExpireTime;
         private static string statusText = string.Empty;
+        private static bool secondInventoryContext;
+        private static Player primaryPlayer;
 
         internal static Player SecondaryPlayer { get; private set; }
         internal static bool IsActive => SecondaryPlayer != null;
@@ -56,6 +58,7 @@ namespace DungreedTrueCoop
                 manager.playerPrefab,
                 spawnPosition,
                 Quaternion.identity);
+            primaryPlayer = manager.currentPlayer;
             second.name = "[TrueCo-op] Player 2";
             second.rewiredPlayerID = 1;
             second.player2P = null;
@@ -69,6 +72,13 @@ namespace DungreedTrueCoop
 
         internal static void Destroy()
         {
+            if (SecondaryPlayer != null)
+            {
+                CoopPlayerPersistence.CaptureAndSave(SecondaryPlayer);
+            }
+
+            EndSecondInventoryContext();
+            CoopTransferUi.Close();
             RestoreCameras();
             if (SecondaryPlayer != null)
             {
@@ -85,6 +95,7 @@ namespace DungreedTrueCoop
                 Object.Destroy(SecondaryPlayer.gameObject);
                 SecondaryPlayer = null;
             }
+            primaryPlayer = null;
 
             ResetTransientState();
         }
@@ -125,6 +136,7 @@ namespace DungreedTrueCoop
                 return;
             }
 
+            HandleSecondInventoryContext(main);
             HandleDoorPresses(main);
             HandleReviveTimers(main);
         }
@@ -445,7 +457,7 @@ namespace DungreedTrueCoop
             return gamepad != null && gamepad.GetButton(buttonIndex);
         }
 
-        private static bool GetGamepadButtonDown(int buttonIndex)
+        internal static bool GetGamepadButtonDown(int buttonIndex)
         {
             Joystick gamepad = GetGamepad();
             return gamepad != null && gamepad.GetButtonDown(buttonIndex);
@@ -463,6 +475,7 @@ namespace DungreedTrueCoop
             second.EquipBasicMainWeapon(1);
             second.EquipBasicOffWeapon(0);
             second.EquipBasicOffWeapon(1);
+            InitializeIndependentAbility(second);
 
             MyCostumeData costume = MyCostumesManager.Instance.GetCostume(0uL);
             if (costume != null)
@@ -475,6 +488,38 @@ namespace DungreedTrueCoop
             second.satiety = 0;
             second.canControl = true;
             second.Activate(follow2P: false);
+            CoopPlayerPersistence.LoadIfAvailable(second);
+        }
+
+        private static void InitializeIndependentAbility(Player player)
+        {
+            PlayerAbility ability = player._ability;
+            if (ability == null)
+            {
+                return;
+            }
+
+            ability.heroLevel = 1;
+            ability.heroEXP = 0;
+            ability.abilityPoint = 0;
+            ability.expGainRatio = 1f;
+            ability.abilityInstances.Clear();
+            foreach (var pair in MyAbilityManager.Instance.GetAllAbilities())
+            {
+                MyAbilityData data = pair.Value;
+                var instance = new PlayerAbility.AbilityInstance
+                {
+                    connected = data,
+                    level = 0,
+                    status = new StatusModule[data.effects.Length]
+                };
+                for (int i = 0; i < data.effects.Length; i++)
+                {
+                    instance.status[i] = StatusUtility.Find(data.effects[i]);
+                    instance.status[i].Initialize(player._creature);
+                }
+                ability.abilityInstances[data.id] = instance;
+            }
         }
 
         private static void ConfigureSplitScreen()
@@ -539,6 +584,64 @@ namespace DungreedTrueCoop
             }
         }
 
+        private static void HandleSecondInventoryContext(Player main)
+        {
+            UIManager ui = UIManager.Instance;
+            if (ui == null || ui.inventoryPanel == null)
+            {
+                return;
+            }
+
+            if (secondInventoryContext)
+            {
+                if (!ui.inventoryPanel.IsOpened())
+                {
+                    EndSecondInventoryContext();
+                    return;
+                }
+
+                CoopTransferUi.Update(SecondaryPlayer);
+                return;
+            }
+
+            bool wantsInventory = !ui.GUIOpened
+                && !mainDowned
+                && !secondDowned
+                && (ReInput.players.GetPlayer(1).GetButtonDown("Inventory")
+                    || GetGamepadButtonDown(GamepadReviveButton));
+            if (wantsInventory)
+            {
+                GameManager.Instance.currentPlayer = SecondaryPlayer;
+                ui.inventoryPanel.OpenPanel();
+                secondInventoryContext = true;
+                CoopPlugin.Instance?.LogInfo(
+                    "Opened the native inventory for Player 2.");
+                return;
+            }
+
+            CoopTransferUi.Update(main);
+        }
+
+        private static void EndSecondInventoryContext()
+        {
+            if (!secondInventoryContext)
+            {
+                return;
+            }
+
+            secondInventoryContext = false;
+            UIManager ui = UIManager.Instance;
+            if (ui?.inventoryPanel?.IsOpened() == true)
+            {
+                ui.inventoryPanel.ClosePanel();
+            }
+
+            if (GameManager.Instance != null && primaryPlayer != null)
+            {
+                GameManager.Instance.currentPlayer = primaryPlayer;
+            }
+        }
+
         private static void ResetTransientState()
         {
             activeEntrance = null;
@@ -554,6 +657,7 @@ namespace DungreedTrueCoop
             reviveProgress = 0f;
             statusText = string.Empty;
             statusExpireTime = 0f;
+            secondInventoryContext = false;
         }
 
         private readonly struct RectState
