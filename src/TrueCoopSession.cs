@@ -32,6 +32,9 @@ namespace DungreedTrueCoop
         private static bool secondInventoryContext;
         private static Player primaryPlayer;
         private static bool e2eDownInjected;
+        private static bool e2eDoorSetup;
+        private static float e2eNextDoorPress;
+        private static bool e2eEntranceSetup;
 
         internal static Player SecondaryPlayer { get; private set; }
         internal static bool IsActive => SecondaryPlayer != null;
@@ -173,6 +176,16 @@ namespace DungreedTrueCoop
                 TryEnterDownedState(main._creature);
                 CoopPlugin.Instance?.LogInfo(
                     "E2E injected single-player downed state for the main player.");
+            }
+
+            if (CoopPlugin.E2EDoorRequested)
+            {
+                RunE2EDoorScenario(main);
+            }
+
+            if (CoopPlugin.E2EEntranceRequested)
+            {
+                RunE2EEntranceScenario(main);
             }
         }
 
@@ -373,6 +386,8 @@ namespace DungreedTrueCoop
             IsDoorBypassActive = true;
             try
             {
+                CoopPlugin.Instance?.LogInfo(
+                    "Coop door opened after both players confirmed interaction.");
                 door.Interactive(GameManager.Instance.currentPlayer.gameObject);
             }
             finally
@@ -569,8 +584,14 @@ namespace DungreedTrueCoop
             }
 
             RestoreCameras();
+            LogCameraHierarchy();
             Camera source = GameCamera.Instance._camera;
-            SetCameraRect(source, new Rect(0f, 0f, 0.5f, 1f));
+            Transform pixelRendererTransform =
+                GameCamera.Instance.transform.Find("PixelCameraRenderer");
+            Camera pixelOutputCamera = pixelRendererTransform != null
+                ? pixelRendererTransform.GetComponent<Camera>()
+                : source;
+            SetCameraRect(pixelOutputCamera, new Rect(0f, 0f, 0.5f, 1f));
             SetCameraRect(GameCamera.Instance.bgCamera, new Rect(0f, 0f, 0.5f, 1f));
             SetCameraRect(GameCamera.Instance.lightCamera, new Rect(0f, 0f, 0.5f, 1f));
 
@@ -592,6 +613,20 @@ namespace DungreedTrueCoop
             CoopCameraFollower follower =
                 rightCameraObject.AddComponent<CoopCameraFollower>();
             follower.target = SecondaryPlayer.transform;
+        }
+
+        private static void LogCameraHierarchy()
+        {
+            Camera[] cameras = GameCamera.Instance.GetComponentsInChildren<Camera>(true);
+            foreach (Camera camera in cameras)
+            {
+                CoopPlugin.Instance?.LogInfo(
+                    $"Split camera hierarchy: {camera.name}, "
+                    + $"parent={camera.transform.parent?.name ?? "<root>"}, "
+                    + $"targetTexture={(camera.targetTexture != null ? "yes" : "no")}, "
+                    + $"rect={camera.rect}, depth={camera.depth}, "
+                    + $"enabled={camera.enabled}.");
+            }
         }
 
         private static void SetCameraRect(Camera camera, Rect rect)
@@ -705,6 +740,82 @@ namespace DungreedTrueCoop
             statusExpireTime = 0f;
             secondInventoryContext = false;
             e2eDownInjected = false;
+            e2eDoorSetup = false;
+            e2eEntranceSetup = false;
+        }
+
+        private static void RunE2EEntranceScenario(Player main)
+        {
+            if (e2eEntranceSetup)
+            {
+                return;
+            }
+
+            DungeonEntrance entrance = Object.FindObjectOfType<DungeonEntrance>();
+            if (entrance == null)
+            {
+                return;
+            }
+
+            e2eEntranceSetup = true;
+            Vector3 position = entrance.transform.position;
+            main.transform.position = position + new Vector3(-0.45f, 0f, 0f);
+            SecondaryPlayer.transform.position =
+                position + new Vector3(0.45f, 0f, 0f);
+            CoopPlugin.Instance?.LogInfo(
+                $"E2E placed both players at dungeon entrance '{entrance.name}'.");
+            HandleEntranceTrigger(
+                entrance,
+                main.GetComponent<Collider2D>());
+            HandleEntranceTrigger(
+                entrance,
+                SecondaryPlayer.GetComponent<Collider2D>());
+        }
+
+        private static void RunE2EDoorScenario(Player main)
+        {
+            if (!e2eDoorSetup)
+            {
+                Door door = Object.FindObjectOfType<Door>();
+                if (door == null)
+                {
+                    return;
+                }
+
+                e2eDoorSetup = true;
+                e2eNextDoorPress = Time.unscaledTime + 1f;
+                Vector3 position = door.transform.position;
+                main.transform.position = position + new Vector3(-0.5f, 0f, 0f);
+                SecondaryPlayer.transform.position =
+                    position + new Vector3(0.5f, 0f, 0f);
+                SetForcedInteractiveTarget(main, door);
+                SetForcedInteractiveTarget(SecondaryPlayer, door);
+                CoopPlugin.Instance?.LogInfo(
+                    $"E2E placed both players at door '{door.name}'.");
+            }
+
+            if (Time.unscaledTime >= e2eNextDoorPress)
+            {
+                e2eNextDoorPress = Time.unscaledTime + 0.7f;
+                TryQueueDoor(main, true);
+            }
+        }
+
+        private static void SetForcedInteractiveTarget(
+            Player player,
+            InteractiveObject target)
+        {
+            InteractiveObjectChecker checker = player._interactiveObjectChecker;
+            if (checker == null)
+            {
+                return;
+            }
+
+            Traverse traverse = Traverse.Create(checker);
+            traverse.Field("current").SetValue(target);
+            traverse.Field("preObject").SetValue(target);
+            var objects = new List<InteractiveObject> { target };
+            traverse.Field("objects").SetValue(objects);
         }
 
         private readonly struct RectState

@@ -11,7 +11,9 @@ namespace DungreedTrueCoop
     {
         private static MonoBehaviour activeTarget;
         private static bool sawOpenWindow;
+        private static bool holdForTask;
         private static float startTime;
+        private static float lastWindowCloseTime;
 
         internal static bool IsActive => activeTarget != null;
 
@@ -34,7 +36,9 @@ namespace DungreedTrueCoop
 
             activeTarget = target;
             sawOpenWindow = false;
+            holdForTask = CoopTaskState.IsTaskTarget(target);
             startTime = Time.unscaledTime;
+            lastWindowCloseTime = Time.unscaledTime;
             CoopNpcState.BeforeSecond(target);
             GameManager.Instance.currentPlayer = TrueCoopSession.SecondaryPlayer;
             CoopUiInputRouter.AcquireForNativeUi();
@@ -50,6 +54,12 @@ namespace DungreedTrueCoop
             if (IsAnyNativeWindowOpen())
             {
                 sawOpenWindow = true;
+                lastWindowCloseTime = Time.unscaledTime;
+                return;
+            }
+
+            if (holdForTask)
+            {
                 return;
             }
 
@@ -67,10 +77,27 @@ namespace DungreedTrueCoop
             if (open)
             {
                 sawOpenWindow = true;
+                lastWindowCloseTime = Time.unscaledTime;
                 return;
             }
 
-            if (sawOpenWindow || Time.unscaledTime - startTime > 0.25f)
+            if (holdForTask)
+            {
+                if (CoopTaskState.IsTrialActive(activeTarget)
+                    || (ScreenFader.Instance != null
+                        && ScreenFader.Instance.Fading))
+                {
+                    return;
+                }
+
+                if (!sawOpenWindow
+                    || Time.unscaledTime - lastWindowCloseTime < 1.0f)
+                {
+                    return;
+                }
+                End();
+            }
+            else if (sawOpenWindow || Time.unscaledTime - startTime > 0.25f)
             {
                 End();
             }
@@ -81,6 +108,7 @@ namespace DungreedTrueCoop
             MonoBehaviour target = activeTarget;
             activeTarget = null;
             sawOpenWindow = false;
+            holdForTask = false;
 
             CoopNpcState.AfterSecond(target);
             CoopUiInputRouter.ReleaseToSecondPlayer();
@@ -222,10 +250,16 @@ namespace DungreedTrueCoop
             foodStocks.Clear();
             rewardStocks.Clear();
             usedFlags.Clear();
+            CoopTaskState.ResetScene();
         }
 
         internal static void BeforeSecond(MonoBehaviour target)
         {
+            if (CoopTaskState.TryBefore(target))
+            {
+                return;
+            }
+
             if (target is DungeonNPC_Shop shop)
             {
                 ShopStock state = GetShopState(shop);
@@ -284,6 +318,11 @@ namespace DungreedTrueCoop
         internal static void AfterSecond(MonoBehaviour target)
         {
             if (target == null)
+            {
+                return;
+            }
+
+            if (CoopTaskState.TryAfter(target))
             {
                 return;
             }

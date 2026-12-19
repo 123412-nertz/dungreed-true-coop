@@ -3,7 +3,7 @@
 方案一的实验性开发分支：使用真正的第二个 `Player` 实例，而不是原版只有单武器、
 单技能的辅助 `Player_2P`。
 
-## 当前实验阶段（0.4.0）
+## 当前版本（0.5.0）
 
 - 主界面右上角可切换“本地双人分屏”。
 - 实例化第二个真正的 `Player`，每个玩家拥有原版 `Player.inventory`、
@@ -11,6 +11,8 @@
 - 第二位玩家使用 Rewired Player 1，即连接到电脑的蓝牙/XInput 手柄。
 - 主玩家使用原版 Rewired Player 0。
 - 左右分屏：原主相机裁切到左半屏，并为玩家 2 创建独立跟随相机。
+- 分屏保留原 `MainCamera` 全幅内部渲染，只裁切最终的 `PixelCameraRenderer`
+  输出子相机；这修复了把 RenderTexture 根相机裁半后产生的中央黑色带。
 - 为玩家 2 显示独立的生命和金币 HUD。
 - 玩家 2 有独立金币字段与基础武器实例；当前仍属于实验版本。
 - 地牢入口需要两位玩家都进入触发区后才会启动进入流程。
@@ -37,13 +39,14 @@
 - 两套商店库存及售出状态分别写入 `TrueCoop2P_Shop_*` / `TrueCoop2P_Food_*` 存档字段，
   原版主玩家对象数据在玩家 2 交互后恢复。
 - 铁匠、枪匠和铁砧师的使用标记按玩家保存，主玩家领取后不会阻止玩家 2 领取。
+- 原生限时试炼的 `TaskObject` / `TaskObject_Mini`、完成物、结束奖励柜及
+  `TaskCleared` 结果按玩家分别保存；玩家 2 的交互上下文会保持到试炼角色重置后。
 
-## 尚未完成
+## 仍需人工验收
 
-以下功能在完成前，本 Mod 不会放入桌面管理器的正式 Mod 列表：
-
-- 原生限时任务（`TaskObject` 会额外实例化临时试炼角色）的完整双人并行流程。
-- 实体蓝牙手柄的人工验收、存档迁移与 FPS/相机特效兼容。
+- 实体蓝牙/XInput 手柄在具体品牌驱动下的映射。
+- 真实地牢房间门前的手动 F + Button 6 操作，以及跨多层长流程存档兼容。
+- 高刷新率、超宽屏和不同分辨率下的相机/Post-processing 视觉检查。
 
 ## 构建
 
@@ -52,8 +55,6 @@ dotnet build .\DungreedTrueCoop.csproj -c Release `
   -p:DungreedDir="D:\steam\steamapps\common\Dungreed" `
   -p:BepInExCoreDir="D:\steam\steamapps\common\Dungreed\BepInEx\core"
 ```
-
-本仓库在完整双人状态机通过实际双手柄测试前不会发布 Release。
 
 ## 已执行的端到端验证
 

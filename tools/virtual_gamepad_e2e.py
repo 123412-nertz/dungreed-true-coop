@@ -29,7 +29,7 @@ def main():
     )
     parser.add_argument(
         "--mode",
-        choices=("inventory", "revive"),
+        choices=("inventory", "revive", "door"),
         default="inventory",
     )
     args = parser.parse_args()
@@ -54,6 +54,14 @@ def main():
         time.sleep(2.0)
         gamepad.reset()
         print("VX360 revive test complete", flush=True)
+        return
+
+    if args.mode == "door":
+        for _ in range(12):
+            tap(gamepad, vg.XUSB_BUTTON.XUSB_GAMEPAD_BACK, seconds=0.10)
+            time.sleep(0.35)
+        gamepad.reset()
+        print("VX360 door test complete", flush=True)
         return
 
     # Drive the second full Player to the right for two seconds.
